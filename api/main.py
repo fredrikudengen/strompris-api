@@ -1,19 +1,22 @@
+import logging
 import os
 import secrets
 from datetime import date as DateType
 
-from anthropic.types import OverloadedError
+from anthropic import APIStatusError, AnthropicError, RateLimitError
 from fastapi import FastAPI, Request, Header, HTTPException
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
-from claude import ask_claude, get_cached_answer, save_answer
+from claude import NoAnswerError, ask_claude, get_cached_answer, save_answer
 from models import Region
 from prices import get_average_from_db, fetch_prices_from_db, cheapest_date, fetch_and_save_timeframe, \
     fetch_and_save_day, cheapest_timeframe, get_prices_timeperiod, get_monthly_averages, most_expensive_date, \
     most_expensive_timeframe, get_average
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi.middleware.cors import CORSMiddleware
+
+logger = logging.getLogger(__name__)
 
 # Største tillatte periode (i dager) for offentlige periode-endepunkter.
 MAX_PERIOD_DAYS = 366
@@ -118,5 +121,12 @@ async def get_claude_answer(request: Request, question: str, region: Region = "N
             answer = ask_claude(question, region)
             save_answer(question, answer, region)
             return answer
-    except OverloadedError:
-        raise HTTPException(status_code=503, detail="Anthropic API er midlertidig overbelastet, prøv igjen om litt.")
+    except NoAnswerError as e:
+        logger.warning("Claude ga ikke et komplett svar: %s", e)
+        raise HTTPException(status_code=502, detail="Fikk ikke et fullstendig svar på spørsmålet. Prøv å formulere det annerledes.")
+    except AnthropicError as e:
+        # 429 = for mange forespørsler, 529 = overbelastet
+        if isinstance(e, RateLimitError) or (isinstance(e, APIStatusError) and e.status_code == 529):
+            raise HTTPException(status_code=503, detail="Anthropic API er midlertidig overbelastet, prøv igjen om litt.")
+        logger.exception("Kall til Anthropic API feilet")
+        raise HTTPException(status_code=502, detail="AI-tjenesten er ikke tilgjengelig akkurat nå. Prøv igjen senere.")
