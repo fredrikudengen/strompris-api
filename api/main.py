@@ -112,7 +112,7 @@ async def get_monthly_price(region: Region = "NO1"):
 
 @app.get("/claude/ask")
 @limiter.limit("5/day")
-async def get_claude_answer(request: Request, question: str, region: Region = "NO1"):
+def get_claude_answer(request: Request, question: str, region: Region = "NO1"):
     try:
         cached_answer = get_cached_answer(question, region)
         if cached_answer:
